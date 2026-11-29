@@ -1,9 +1,15 @@
 const MAX_HASHTAGS=5;
+const MAX_HASHTAG_LENGTH=20;
 const MAX_COMMENT_LENGTH=140;
-const HASHTAG_PATTERN = /^#[a-zа-яё0-9]{1,19}$/i;
+const HASHTAG_FORMAT_PRIORITY=3;
+const HASHTAG_COUNT_PRIORITY=2;
+const HASHTAG_UNIQUENESS_PRIORITY=1;
+const HASHTAG_PATTERN = /^#[a-zа-яё0-9]+$/i;
 const SCALE_STEP=25;
 const MIN_SCALE=25;
 const MAX_SCALE=100;
+const FULL_SCALE_PERCENT=100;
+const DECIMAL_RADIX=10;
 const EFFECTS = {
   chrome: { filter: 'grayscale', min: 0, max: 1, step: 0.1, unit: '' },
   sepia: { filter: 'sepia', min: 0, max: 1, step: 0.1, unit: '' },
@@ -28,21 +34,21 @@ const effectLevel=uploadForm.querySelector('.img-upload__effect-level');
 const effectLevelValue=uploadForm.querySelector('.effect-level__value');
 const effectSlider=uploadForm.querySelector('.effect-level__slider');
 
-window.noUiSlider.create(effectSlider,{
-  range:{
-    min:EFFECTS.chrome.min,
-    max: EFFECTS.chrome.max,
-  },
-  start:EFFECTS.chrome.max,
-  step:EFFECTS.chrome.step,
-});
-effectLevel.classList.add('hidden');
+const initEffectSlider=()=>{
+  if (effectSlider.noUiSlider){
+    return;
+  }
+  window.noUiSlider.create(effectSlider,{
+    range:{
+      min:EFFECTS.chrome.min,
+      max: EFFECTS.chrome.max,
+    },
+    start:EFFECTS.chrome.max,
+    step:EFFECTS.chrome.step,
+  });
+};
 
-const pristine=new window.Pristine(uploadForm,{
-  classTo: 'img-upload__field-wrapper',
-  errorTextParent: 'img-upload__field-wrapper',
-  errorTextClass: 'img-upload__field-error',
-},false);
+let pristine;
 
 const getHashtags=(value)=>{
   const trimmedValue=value.trim();
@@ -53,9 +59,10 @@ const getHashtags=(value)=>{
 };
 
 const hasValidHashtags=(value)=>{
-  const hastags=getHashtags(value);
-  for(let index=0;index<hastags.length;index++){
-    if (!HASHTAG_PATTERN.test(hastags[index])){
+  const hashtags=getHashtags(value);
+  for(let index=0;index<hashtags.length;index++){
+    const hashtag = hashtags[index];
+    if (hashtag.length>MAX_HASHTAG_LENGTH || !HASHTAG_PATTERN.test(hashtag)){
       return false;
     }
   }
@@ -84,18 +91,18 @@ const hasValidCommentLength=(value)=>value.length<=MAX_COMMENT_LENGTH;
 
 const setImageScale = (scale)=>{
   scaleValue.value = `${scale}%`;
-  previewImage.style.transform=`scale(${scale/100})`;
+  previewImage.style.transform=`scale(${scale/FULL_SCALE_PERCENT})`;
 };
 
 const onScaleSmallerClick=()=>{
-  const scale = parseInt(scaleValue.value,10);
+  const scale = parseInt(scaleValue.value,DECIMAL_RADIX);
   if (scale>MIN_SCALE){
     setImageScale(scale-SCALE_STEP);
   }
 };
 
 const onScaleBiggerClick=()=>{
-  const scale =parseInt(scaleValue.value,10);
+  const scale =parseInt(scaleValue.value,DECIMAL_RADIX);
   if (scale<MAX_SCALE){
     setImageScale(scale+SCALE_STEP);
   }
@@ -136,6 +143,12 @@ const onEffectsListChange=(evt)=>{
   });
 };
 
+const onUploadFormSubmit=(evt)=>{
+  if (!pristine.validate()){
+    evt.preventDefault();
+  }
+};
+
 const closeUploadForm=()=>{
   uploadOverlay.classList.add('hidden');
   document.body.classList.remove('modal-open');
@@ -143,9 +156,9 @@ const closeUploadForm=()=>{
   document.removeEventListener('keydown',onUploadDocumentKeydown);
   uploadCancel.removeEventListener('click', onUploadCancelClick);
 
+  uploadForm.removeEventListener('submit', onUploadFormSubmit);
   scaleSmaller.removeEventListener('click', onScaleSmallerClick);
   scaleBigger.removeEventListener('click', onScaleBiggerClick);
-
   effectsList.removeEventListener('change', onEffectsListChange);
   effectSlider.noUiSlider.off('update');
 
@@ -170,12 +183,59 @@ function onUploadCancelClick(evt){
   closeUploadForm();
 }
 
+const initPristine =()=>{
+  if(pristine){
+    return;
+  }
+  pristine=new window.Pristine(uploadForm,{
+    classTo: 'img-upload__field-wrapper',
+    errorTextParent: 'img-upload__field-wrapper',
+    errorTextClass: 'img-upload__field-error',
+  }, false);
+
+  pristine.addValidator(
+    hashtagInput,
+    hasValidHashtags,
+    `Хэштэг должен начинаться с # и не быть длиннее ${MAX_HASHTAG_LENGTH} символов вместе с #.`,
+    HASHTAG_FORMAT_PRIORITY,
+    true,
+  );
+
+  pristine.addValidator(
+    hashtagInput,
+    hasAllowedHashtagCount,
+    `Указывать не больше ${MAX_HASHTAGS} #.`,
+    HASHTAG_COUNT_PRIORITY,
+    true,
+  );
+
+  pristine.addValidator(
+    hashtagInput,
+    hasUniqueHashtags,
+    '# не должны повторяться',
+    HASHTAG_UNIQUENESS_PRIORITY,
+    true,
+  );
+
+  pristine.addValidator(
+    commentInput,
+    hasValidCommentLength,
+    `Комментарий должен содержать не больше ${MAX_COMMENT_LENGTH} символов.`,
+  );
+
+};
+
 const openUploadForm=()=>{
+  initPristine();
+  initEffectSlider();
+  resetEffect();
+
   uploadOverlay.classList.remove('hidden');
   document.body.classList.add('modal-open');
 
   document.addEventListener('keydown', onUploadDocumentKeydown);
   uploadCancel.addEventListener('click', onUploadCancelClick);
+  uploadForm.addEventListener('submit', onUploadFormSubmit);
   scaleSmaller.addEventListener('click', onScaleSmallerClick);
   scaleBigger.addEventListener('click', onScaleBiggerClick);
   effectsList.addEventListener('change', onEffectsListChange);
@@ -188,41 +248,8 @@ const onUploadInputChange=()=>{
   }
 };
 
-const onUploadFormSubmit=(evt)=>{
-  if (!pristine.validate()){
-    evt.preventDefault();
-  }
+
+const initUploadForm =()=>{
+  uploadInput.addEventListener('change', onUploadInputChange);
 };
-
-pristine.addValidator(
-  hashtagInput,
-  hasValidHashtags,
-  'Хэштэг должен начинаться с # и содержать 1-19 букв или цифр.',
-  3,
-  true,
-);
-
-pristine.addValidator(
-  hashtagInput,
-  hasAllowedHashtagCount,
-  'Указывать не больше 5 #.',
-  2,
-  true,
-);
-
-pristine.addValidator(
-  hashtagInput,
-  hasUniqueHashtags,
-  '# не должны повторяться',
-  1,
-  true,
-);
-
-pristine.addValidator(
-  commentInput,
-  hasValidCommentLength,
-  'Комментарий должен содержать не больше 140 символов.',
-);
-
-uploadInput.addEventListener('change', onUploadInputChange);
-uploadForm.addEventListener('submit', onUploadFormSubmit);
+export {initUploadForm};
